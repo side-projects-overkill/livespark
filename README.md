@@ -48,8 +48,8 @@ When the host navigates slides or an audience member votes, every connected brow
 ### Local Development
 
 ```bash
-git clone https://github.com/your-username/livespark
-cd livespark
+git clone git@github.com:patilshivraj/livespark-racequize.git
+cd livespark-racequize
 pnpm install
 pnpm dev
 ```
