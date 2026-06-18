@@ -398,6 +398,7 @@ export function HostPage({ params }: any) {
   const [shortCode, setShortCode] = useState<string>("");
   const [audienceCount] = useSyncedState<number>(0, "audienceCount", sessionId);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const slide = state.slides[state.currentSlideIndex];
   const votes = slide ? state.votes[slide.id] : undefined;
@@ -538,8 +539,28 @@ export function HostPage({ params }: any) {
     window.location.href = `/results/${sessionId}`;
   }
 
-  async function copyJoinUrl() {
-    await navigator.clipboard.writeText(joinUrl);
+  function copyJoinUrl() {
+    const doCopy = () => {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(joinUrl).catch(() => legacyCopy());
+      } else {
+        legacyCopy();
+      }
+    };
+    const legacyCopy = () => {
+      const el = document.createElement("textarea");
+      el.value = joinUrl;
+      el.style.position = "fixed";
+      el.style.opacity = "0";
+      document.body.appendChild(el);
+      el.focus();
+      el.select();
+      document.execCommand("copy");
+      document.body.removeChild(el);
+    };
+    doCopy();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }
 
   const hasQuizSlides = state.slides.some((s) => s.type === "quiz");
@@ -549,7 +570,7 @@ export function HostPage({ params }: any) {
     <div className="page">
       <nav className="navbar">
         <div className="flex items-center gap-3">
-          <a href="/" className="navbar-brand">⚡ LiveSpark</a>
+          <a href="/racequiz" className="navbar-brand">⚡ LiveSpark</a>
           <span className="navbar-hide-mobile" style={{ fontSize: "0.9rem", color: "var(--color-text-secondary)" }}>{state.title}</span>
         </div>
         <div className="flex gap-3 items-center">
@@ -653,7 +674,9 @@ export function HostPage({ params }: any) {
           {/* Right: join info */}
           <div className="flex-col gap-4">
             <div className="card" style={{ textAlign: "center" }}>
-              <p className="text-secondary" style={{ marginBottom: "8px", fontSize: "0.82rem", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 600 }}>Join at livespark.app/join</p>
+              <p className="text-secondary" style={{ marginBottom: "8px", fontSize: "0.82rem", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 600 }}>
+                {typeof window !== "undefined" ? `${window.location.host}/racequiz` : "Join"}
+              </p>
               <div className="session-code">{shortCode || "------"}</div>
               <div className="qr-wrapper" style={{ marginTop: "16px" }}>
                 {joinUrl && (
@@ -668,7 +691,7 @@ export function HostPage({ params }: any) {
               </div>
               <p className="text-muted" style={{ marginTop: "8px", fontSize: "0.78rem" }}>Scan to join</p>
               <button className="btn btn--ghost btn--sm" style={{ marginTop: "12px" }} onClick={copyJoinUrl}>
-                📋 Copy Link
+                {copied ? "✅ Copied!" : "📋 Copy Link"}
               </button>
             </div>
 

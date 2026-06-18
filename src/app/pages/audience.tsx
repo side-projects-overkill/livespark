@@ -257,7 +257,7 @@ export function AudiencePage({ params }: any) {
           <div style={{ fontSize: "3rem", marginBottom: "16px" }}>🏁</div>
           <h2>Session Ended</h2>
           <p style={{ marginTop: "8px" }}>Thanks for participating!</p>
-          <a href="/" className="btn btn--primary" style={{ marginTop: "24px", display: "inline-flex" }}>← Go Home</a>
+          <a href="/racequiz" className="btn btn--primary" style={{ marginTop: "24px", display: "inline-flex" }}>← Go Home</a>
         </div>
       </div>
     );
@@ -309,11 +309,14 @@ export function AudiencePage({ params }: any) {
     );
   }
 
-  // Lobby: participant joined but the current quiz question hasn't started yet
+  // Lobby: participant joined but the quiz hasn't started at all yet.
+  // Do NOT show this between questions — only before the very first question fires.
+  const anyQuizStarted = Object.values(state.quizData ?? {}).some((qd) => qd.timerStartedAt != null);
   const isWaitingForQuiz =
     participant &&
     slide?.type === "quiz" &&
-    !state.quizData?.[slide.id]?.timerStartedAt;
+    !state.quizData?.[slide.id]?.timerStartedAt &&
+    !anyQuizStarted;
 
   if (isWaitingForQuiz) {
     return (
@@ -353,7 +356,7 @@ export function AudiencePage({ params }: any) {
   return (
     <div className="page">
       <nav className="navbar">
-        <a href="/" className="navbar-brand">⚡ LiveSpark</a>
+        <a href="/racequiz" className="navbar-brand">⚡ LiveSpark</a>
         <div className="flex gap-3 items-center">
           <span className="text-secondary" style={{ fontSize: "0.82rem" }}>{state.title}</span>
           <span className="live-dot">Live</span>
