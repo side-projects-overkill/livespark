@@ -32,6 +32,7 @@ export default defineApp([
     }
     const body = (await request.json()) as {
       title: string;
+      brandingImageUrl?: string;
       slides: Array<{
         id: string;
         type: string;
@@ -39,7 +40,7 @@ export default defineApp([
         options?: string[];
       }>;
     };
-    const meta = createSession(body.title, body.slides as any);
+    const meta = createSession(body.title, body.slides as any, body.brandingImageUrl);
     return Response.json(meta);
   }),
 

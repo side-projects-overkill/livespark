@@ -65,6 +65,16 @@ export function AudiencePage({ params }: any) {
     sessionId
   );
 
+  // Fetch branding image from static metadata — keeps large base64 out of synced state
+  const [brandingImageUrl, setBrandingImageUrl] = useState<string>("");
+  useEffect(() => {
+    if (!sessionId) return;
+    fetch(`/api/sessions/${sessionId}`)
+      .then((r) => r.json())
+      .then((meta: any) => { if (meta.brandingImageUrl) setBrandingImageUrl(meta.brandingImageUrl); })
+      .catch(() => {});
+  }, [sessionId]);
+
   const [, setAudienceCount] = useSyncedState<number>(0, "audienceCount", sessionId);
   useEffect(() => {
     setAudienceCount((n: number) => n + 1);
@@ -82,6 +92,7 @@ export function AudiencePage({ params }: any) {
   const [nickname, setNickname] = useState("");
   const [participant, setParticipant] = useState<{ id: string; nickname: string } | null>(() => getParticipant(sessionId));
   const [timerRemaining, setTimerRemaining] = useState<number | null>(null);
+  const [raceCountdown, setRaceCountdown] = useState<number | null>(null);
   const [qaInput, setQaInput] = useState("");
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -97,6 +108,15 @@ export function AudiencePage({ params }: any) {
       }));
     }
   }, [participant, state.participants]);
+
+  // Race-mode inter-question countdown
+  useEffect(() => {
+    if (!state.nextSlideAt) { setRaceCountdown(null); return; }
+    const tick = () => setRaceCountdown(Math.ceil(Math.max(0, (state.nextSlideAt! - Date.now()) / 1000)));
+    tick();
+    const t = setInterval(tick, 100);
+    return () => clearInterval(t);
+  }, [state.nextSlideAt]);
 
   // Quiz timer effect
   useEffect(() => {
@@ -259,6 +279,13 @@ export function AudiencePage({ params }: any) {
     return (
       <div className="page" style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
         <div className="card" style={{ textAlign: "center", maxWidth: "400px" }}>
+          {brandingImageUrl && (
+            <img
+              src={brandingImageUrl}
+              alt="Session branding"
+              style={{ height: "72px", objectFit: "contain", marginBottom: "20px", borderRadius: "var(--radius-sm)" }}
+            />
+          )}
           <div style={{ fontSize: "3rem", marginBottom: "16px" }}>👋</div>
           <h2 style={{ marginBottom: "8px" }}>Welcome!</h2>
           <p className="text-secondary" style={{ marginBottom: "24px" }}>Enter a nickname to join</p>
@@ -276,6 +303,42 @@ export function AudiencePage({ params }: any) {
             <button className="btn btn--primary" onClick={handleJoinWithNickname} disabled={!nickname.trim()}>
               Join Session
             </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Lobby: participant joined but the current quiz question hasn't started yet
+  const isWaitingForQuiz =
+    participant &&
+    slide?.type === "quiz" &&
+    !state.quizData?.[slide.id]?.timerStartedAt;
+
+  if (isWaitingForQuiz) {
+    return (
+      <div className="page" style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100vh" }}>
+        <div className="card" style={{ textAlign: "center", maxWidth: "420px" }}>
+          {brandingImageUrl ? (
+            <img
+              src={brandingImageUrl}
+              alt="Session branding"
+              style={{ height: "88px", objectFit: "contain", marginBottom: "24px", borderRadius: "var(--radius-sm)" }}
+            />
+          ) : (
+            <div style={{ fontSize: "3rem", marginBottom: "16px" }}>🎯</div>
+          )}
+          <h2 style={{ marginBottom: "8px" }}>You're in, {participant.nickname}!</h2>
+          <p className="text-secondary" style={{ marginBottom: "8px" }}>Get ready — the quiz is about to start</p>
+          <p style={{ fontSize: "0.85rem", color: "var(--color-text-muted)", marginBottom: "32px" }}>{state.title}</p>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "10px" }}>
+            <div className="spinner" />
+            <p className="text-muted" style={{ fontSize: "0.85rem" }}>Waiting for the host to start…</p>
+          </div>
+          <div style={{ marginTop: "28px", padding: "12px 16px", background: "rgba(108,99,255,0.08)", borderRadius: "var(--radius-sm)", border: "1px solid rgba(108,99,255,0.2)" }}>
+            <span style={{ fontSize: "0.8rem", color: "var(--color-primary)", fontWeight: 600 }}>
+              👥 {Object.keys(state.participants ?? {}).length} participant{Object.keys(state.participants ?? {}).length !== 1 ? "s" : ""} joined
+            </span>
           </div>
         </div>
       </div>
@@ -329,7 +392,9 @@ export function AudiencePage({ params }: any) {
                 <div style={{ textAlign: "center", padding: "32px 0" }}>
                   <div style={{ fontSize: "3rem", marginBottom: "12px" }}>🧠</div>
                   <h3 style={{ marginBottom: "8px" }}>Get ready!</h3>
-                  <p className="text-secondary">The host will start the timer soon…</p>
+                  <p className="text-secondary">
+                    {state.raceMode ? "Starting automatically…" : "The host will start the timer soon…"}
+                  </p>
                 </div>
               )}
 
@@ -367,6 +432,9 @@ export function AudiencePage({ params }: any) {
                   <h3 style={{ color: "var(--color-primary)", marginBottom: "8px" }}>Answer locked in!</h3>
                   <p className="text-secondary">
                     You picked: <strong>{String.fromCharCode(65 + myQuizAnswer.optionIndex)}</strong> — {slide.options?.[myQuizAnswer.optionIndex]}
+                  </p>
+                  <p style={{ marginTop: "10px", fontSize: "1.05rem", fontWeight: 700, color: "var(--color-accent-3, #00d4aa)" }}>
+                    ⚡ Answered in {((myQuizAnswer.answeredAt - quizData!.timerStartedAt!) / 1000).toFixed(1)}s
                   </p>
                 </div>
               )}
@@ -416,6 +484,19 @@ export function AudiencePage({ params }: any) {
                       </>
                     )}
                   </div>
+
+                  {/* Race mode: inter-question countdown */}
+                  {state.raceMode && raceCountdown != null && (
+                    <div className="race-banner">
+                      <span>🏎 Next question in {raceCountdown}s…</span>
+                      <div className="race-banner-progress">
+                        <div
+                          className="race-banner-progress-fill"
+                          style={{ width: `${(raceCountdown / 3) * 100}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </>

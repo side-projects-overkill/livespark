@@ -9,4 +9,11 @@ export default defineConfig({
     }),
     redwood(),
   ],
+  environments: {
+    ssr: {
+      optimizeDeps: {
+        include: ["qrcode.react", "rwsdk/use-synced-state/client"],
+      },
+    },
+  },
 });

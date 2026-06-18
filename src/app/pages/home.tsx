@@ -1,10 +1,59 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import type { SlideDefinition } from "@/durableObjects/SessionDO";
 
 let idCounter = 0;
 const uid = () => `slide-${Date.now()}-${idCounter++}`;
+
+function parseCsvRow(line: string): string[] {
+  const cols: string[] = [];
+  let cur = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+      else { inQuotes = !inQuotes; }
+    } else if (ch === "," && !inQuotes) {
+      cols.push(cur); cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  cols.push(cur);
+  return cols;
+}
+
+function parseQuizCsv(text: string): SlideDefinition[] {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  const slides: SlideDefinition[] = [];
+  for (const line of lines) {
+    const cols = parseCsvRow(line).map((c) => c.trim());
+    const question = cols[0] ?? "";
+    if (!question || question.toLowerCase() === "question") continue;
+    const correctAnswer = cols[1] ?? "";
+    if (!correctAnswer) continue;
+    const wrongAnswers = cols.slice(2).filter(Boolean);
+    if (wrongAnswers.length === 0) continue;
+
+    // Shuffle all options so the correct answer isn't always first (Fisher-Yates)
+    const options = [correctAnswer, ...wrongAnswers];
+    for (let i = options.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [options[i], options[j]] = [options[j], options[i]];
+    }
+    slides.push({
+      id: uid(),
+      type: "quiz",
+      question,
+      options,
+      correctAnswer: options.indexOf(correctAnswer),
+      timerSeconds: 20,
+    });
+  }
+  return slides;
+}
 
 const SLIDE_TYPES: { type: SlideDefinition["type"]; label: string; emoji: string; desc: string }[] = [
   { type: "multiple-choice", label: "Multiple Choice", emoji: "📊", desc: "Vote for one option" },
@@ -24,6 +73,16 @@ function defaultSlide(): SlideDefinition {
   };
 }
 
+/** Read an image file and return a base64 data-URL (no resizing needed for logos). */
+function readImageAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => resolve(e.target!.result as string);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 export function HomePage() {
   const [mode, setMode] = useState<"landing" | "create" | "join">("landing");
   const [title, setTitle] = useState("");
@@ -31,6 +90,51 @@ export function HomePage() {
   const [joinCode, setJoinCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [csvInfo, setCsvInfo] = useState("");
+  const [brandingImageUrl, setBrandingImageUrl] = useState<string>("");
+  const [brandingDragOver, setBrandingDragOver] = useState(false);
+  const csvInputRef = useRef<HTMLInputElement>(null);
+  const brandingInputRef = useRef<HTMLInputElement>(null);
+
+  async function handleBrandingFile(file: File) {
+    if (!file.type.startsWith("image/")) return;
+    try {
+      const dataUrl = await readImageAsDataUrl(file);
+      setBrandingImageUrl(dataUrl);
+    } catch (err) {
+      console.error("Failed to read branding image", err);
+    }
+  }
+
+  const handleBrandingDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setBrandingDragOver(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) handleBrandingFile(file);
+  };
+
+  function handleCsvImport(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!csvInputRef.current) return;
+    csvInputRef.current.value = "";
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const text = ev.target?.result as string;
+      const imported = parseQuizCsv(text);
+      if (imported.length === 0) {
+        setCsvInfo("No valid quiz rows found. Check your CSV format.");
+        return;
+      }
+      setSlides((prev) => {
+        // Drop the placeholder blank slide if it's the only one and still empty
+        const isBlank = prev.length === 1 && !prev[0].question && prev[0].type === "multiple-choice";
+        return isBlank ? imported : [...prev, ...imported];
+      });
+      setCsvInfo(`Imported ${imported.length} quiz slide${imported.length !== 1 ? "s" : ""} — answers shuffled.`);
+    };
+    reader.readAsText(file);
+  }
 
   async function handleCreate() {
     setError("");
@@ -50,7 +154,7 @@ export function HomePage() {
       const res = await fetch("/api/sessions", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title, slides }),
+        body: JSON.stringify({ title, slides, brandingImageUrl: brandingImageUrl || undefined }),
       });
       const data = await res.json() as { sessionId: string; hostSecret: string };
       window.location.href = `/host/${data.sessionId}?secret=${data.hostSecret}`;
@@ -187,6 +291,62 @@ export function HomePage() {
             />
           </div>
 
+          {/* Branding image */}
+          <div className="form-group" style={{ marginBottom: "32px" }}>
+            <label className="form-label">Quiz Branding Image <span className="text-muted" style={{ fontWeight: 400 }}>(optional — shown on the lobby &amp; welcome screen)</span></label>
+            {brandingImageUrl ? (
+              <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+                <img
+                  src={brandingImageUrl}
+                  alt="Branding preview"
+                  style={{ height: "72px", width: "72px", objectFit: "contain", borderRadius: "var(--radius-sm)", border: "1px solid var(--color-border)", background: "var(--color-bg-card)", padding: "6px" }}
+                />
+                <div>
+                  <p style={{ fontSize: "0.85rem", marginBottom: "6px" }}>Image ready</p>
+                  <button
+                    type="button"
+                    className="btn btn--ghost btn--sm"
+                    style={{ color: "var(--color-danger)" }}
+                    onClick={() => setBrandingImageUrl("")}
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div
+                onClick={() => brandingInputRef.current?.click()}
+                onDragOver={(e) => { e.preventDefault(); setBrandingDragOver(true); }}
+                onDragLeave={() => setBrandingDragOver(false)}
+                onDrop={handleBrandingDrop}
+                style={{
+                  border: `2px dashed ${brandingDragOver ? "var(--color-primary)" : "var(--color-border)"}`,
+                  borderRadius: "var(--radius-sm)",
+                  padding: "24px",
+                  textAlign: "center",
+                  cursor: "pointer",
+                  background: brandingDragOver ? "rgba(108,99,255,0.06)" : "transparent",
+                  transition: "all 0.15s",
+                }}
+              >
+                <div style={{ fontSize: "1.8rem", marginBottom: "6px" }}>🖼️</div>
+                <p style={{ fontSize: "0.85rem", marginBottom: "4px" }}>Drop your logo or brand image here</p>
+                <p className="text-muted" style={{ fontSize: "0.78rem" }}>or click to browse · PNG / JPG / SVG · auto-resized to 512 px</p>
+              </div>
+            )}
+            <input
+              ref={brandingInputRef}
+              type="file"
+              accept="image/*"
+              style={{ display: "none" }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) handleBrandingFile(file);
+                e.target.value = "";
+              }}
+            />
+          </div>
+
           <h3 style={{ marginBottom: "16px", fontSize: "1rem" }}>Slides ({slides.length})</h3>
           <div className="flex-col gap-4">
             {slides.map((slide, idx) => (
@@ -276,15 +436,42 @@ export function HomePage() {
             ))}
           </div>
 
-          <button
-            className="btn btn--ghost"
-            style={{ marginTop: "16px", width: "100%" }}
-            onClick={addSlide}
-          >
-            + Add Slide
-          </button>
+          <div className="flex gap-3" style={{ marginTop: "16px" }}>
+            <button
+              className="btn btn--ghost"
+              style={{ flex: 1 }}
+              onClick={addSlide}
+            >
+              + Add Slide
+            </button>
+            <button
+              className="btn btn--ghost"
+              style={{ flex: 1 }}
+              onClick={() => csvInputRef.current?.click()}
+              title="CSV format: Question, Correct Answer, Wrong Answer 1, Wrong Answer 2, Wrong Answer 3"
+            >
+              📂 Import Quiz CSV
+            </button>
+            <input
+              ref={csvInputRef}
+              type="file"
+              accept=".csv,text/csv"
+              style={{ display: "none" }}
+              onChange={handleCsvImport}
+            />
+          </div>
 
-          {error && <p style={{ marginTop: "16px", color: "var(--color-danger)" }}>{error}</p>}
+          <p style={{ marginTop: "8px", fontSize: "0.78rem", color: "var(--color-text-muted)" }}>
+            CSV format: <code>Question, Correct Answer, Wrong 1, Wrong 2, Wrong 3</code> — Column B is always the correct answer; answers are shuffled on import.
+          </p>
+
+          {csvInfo && (
+            <p style={{ marginTop: "8px", fontSize: "0.85rem", color: csvInfo.startsWith("No valid") ? "var(--color-danger)" : "var(--color-success)" }}>
+              {csvInfo}
+            </p>
+          )}
+
+          {error && <p style={{ marginTop: "8px", color: "var(--color-danger)" }}>{error}</p>}
         </div>
       </div>
     );
