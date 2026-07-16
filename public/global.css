@@ -828,6 +828,34 @@ a:hover {
   gap: var(--space-1);
 }
 
+/* ---------- Race Mode ---------- */
+.race-banner {
+  text-align: center;
+  padding: 10px 16px;
+  background: linear-gradient(135deg, rgba(108, 99, 255, 0.1), rgba(0, 212, 170, 0.1));
+  border: 1px solid rgba(108, 99, 255, 0.28);
+  border-radius: var(--radius);
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--color-primary);
+  animation: fadeIn 0.3s ease;
+}
+
+.race-banner-progress {
+  height: 4px;
+  background: rgba(108, 99, 255, 0.15);
+  border-radius: 2px;
+  margin-top: 8px;
+  overflow: hidden;
+}
+
+.race-banner-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--color-primary), var(--color-accent-3, #00d4aa));
+  border-radius: 2px;
+  transition: width 0.1s linear;
+}
+
 /* ---------- Scrollbar ---------- */
 ::-webkit-scrollbar {
   width: 6px;

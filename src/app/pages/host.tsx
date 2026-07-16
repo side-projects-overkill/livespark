@@ -120,11 +120,13 @@ function OpenTextDisplay({ votes }: { votes: SessionState["votes"][string] }) {
   );
 }
 
-function QuizHostView({ slide, quizData, audienceCount, setState }: {
+function QuizHostView({ slide, quizData, audienceCount, setState, raceMode, raceCountdown }: {
   slide: SessionState["slides"][0];
   quizData: QuizSlideData | undefined;
   audienceCount: number;
   setState: (fn: (s: SessionState) => SessionState) => void;
+  raceMode: boolean;
+  raceCountdown: number | null;
 }) {
   const [timerRemaining, setTimerRemaining] = useState<number | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -202,9 +204,15 @@ function QuizHostView({ slide, quizData, audienceCount, setState }: {
           <p className="text-secondary" style={{ marginBottom: "16px" }}>
             {slide.timerSeconds ?? 20}s timer · {(slide.options || []).length} options
           </p>
-          <button className="btn btn--primary btn--lg" onClick={startTimer}>
-            Start Timer
-          </button>
+          {raceMode ? (
+            <div className="race-banner">
+              🏎 Race Mode — timer starting automatically…
+            </div>
+          ) : (
+            <button className="btn btn--primary btn--lg" onClick={startTimer}>
+              Start Timer
+            </button>
+          )}
         </div>
       )}
 
@@ -241,9 +249,18 @@ function QuizHostView({ slide, quizData, audienceCount, setState }: {
               {answerCount} / {audienceCount} answered
             </span>
             {qd.timerEnded && !qd.revealed && (
-              <button className="btn btn--primary" onClick={revealAnswer}>
-                Reveal Answer
-              </button>
+              raceMode ? (
+                <span className="text-secondary" style={{ fontSize: "0.82rem" }}>Auto-revealing…</span>
+              ) : (
+                <button className="btn btn--primary" onClick={revealAnswer}>
+                  Reveal Answer
+                </button>
+              )
+            )}
+            {qd.revealed && raceMode && raceCountdown != null && (
+              <div className="race-banner" style={{ padding: "6px 14px", fontSize: "0.85rem" }}>
+                Next question in {raceCountdown}s
+              </div>
             )}
           </div>
         </>
@@ -373,17 +390,98 @@ export function HostPage({ params }: any) {
     quizData: {},
     qaData: {},
     leaderboard: [],
+    raceMode: false,
+    nextSlideAt: null,
   };
 
   const [state, setState] = useSyncedState<SessionState>(initialState, "sessionState", sessionId);
   const [shortCode, setShortCode] = useState<string>("");
   const [audienceCount] = useSyncedState<number>(0, "audienceCount", sessionId);
   const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   const slide = state.slides[state.currentSlideIndex];
   const votes = slide ? state.votes[slide.id] : undefined;
   const isFirst = state.currentSlideIndex === 0;
   const isLast = state.currentSlideIndex >= state.slides.length - 1;
+
+  // ── Race-mode derived values ────────────────────────────────────────────────
+  const raceOn = state.raceMode ?? false;
+  const slideId = slide?.id ?? "";
+  const isQuizSlide = slide?.type === "quiz";
+  const qdRace = state.quizData?.[slideId];
+  const timerEndedRace = qdRace?.timerEnded ?? false;
+  const revealedRace = qdRace?.revealed ?? false;
+
+  // Countdown display (local, derived from nextSlideAt)
+  const [raceCountdown, setRaceCountdown] = useState<number | null>(null);
+  useEffect(() => {
+    if (!state.nextSlideAt) { setRaceCountdown(null); return; }
+    const tick = () => setRaceCountdown(Math.ceil(Math.max(0, (state.nextSlideAt! - Date.now()) / 1000)));
+    tick();
+    const t = setInterval(tick, 100);
+    return () => clearInterval(t);
+  }, [state.nextSlideAt]);
+
+  // Effect 1 — auto-start timer when entering a quiz slide in race mode
+  useEffect(() => {
+    if (!raceOn || !isQuizSlide || qdRace?.timerStartedAt) return;
+    const t = setTimeout(() => {
+      setState((s: SessionState) => {
+        const cur = s.quizData?.[slideId];
+        if (cur?.timerStartedAt) return s;
+        return {
+          ...s,
+          nextSlideAt: null,
+          quizData: {
+            ...s.quizData,
+            [slideId]: {
+              ...(cur ?? { answers: {}, timerEnded: false, revealed: false }),
+              timerStartedAt: Date.now(),
+            },
+          },
+        };
+      });
+    }, 2000);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raceOn, slideId]);
+
+  // Effect 2 — auto-reveal 600 ms after timer ends
+  useEffect(() => {
+    if (!raceOn || !isQuizSlide || !timerEndedRace || revealedRace) return;
+    const t = setTimeout(() => {
+      setState((s: SessionState) => ({
+        ...s,
+        quizData: { ...s.quizData, [slideId]: { ...s.quizData[slideId], revealed: true } },
+      }));
+    }, 600);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raceOn, slideId, timerEndedRace]);
+
+  // Effect 3 — schedule auto-advance 2.5 s after answer is revealed
+  useEffect(() => {
+    if (!raceOn || !isQuizSlide || !revealedRace || isLast) return;
+    if (state.nextSlideAt != null) return;
+    setState((s: SessionState) => ({ ...s, nextSlideAt: Date.now() + 2500 }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [raceOn, slideId, revealedRace]);
+
+  // Effect 4 — fire the advance when nextSlideAt arrives
+  useEffect(() => {
+    if (!state.nextSlideAt) return;
+    const delay = Math.max(0, state.nextSlideAt - Date.now());
+    const t = setTimeout(() => {
+      setState((s: SessionState) => ({
+        ...s,
+        currentSlideIndex: Math.min(s.slides.length - 1, s.currentSlideIndex + 1),
+        nextSlideAt: null,
+      }));
+    }, delay);
+    return () => clearTimeout(t);
+  }, [state.nextSlideAt]);
+  // ────────────────────────────────────────────────────────────────────────────
 
   useEffect(() => {
     if (!sessionId) return;
@@ -429,7 +527,11 @@ export function HostPage({ params }: any) {
   }
 
   function next() {
-    setState((s: SessionState) => ({ ...s, currentSlideIndex: Math.min(s.slides.length - 1, s.currentSlideIndex + 1) }));
+    setState((s: SessionState) => ({
+      ...s,
+      currentSlideIndex: Math.min(s.slides.length - 1, s.currentSlideIndex + 1),
+      nextSlideAt: null,
+    }));
   }
 
   function endSession() {
@@ -437,8 +539,28 @@ export function HostPage({ params }: any) {
     window.location.href = `/results/${sessionId}`;
   }
 
-  async function copyJoinUrl() {
-    await navigator.clipboard.writeText(joinUrl);
+  function copyJoinUrl() {
+    const doCopy = () => {
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(joinUrl).catch(() => legacyCopy());
+      } else {
+        legacyCopy();
+      }
+    };
+    const legacyCopy = () => {
+      const el = document.createElement("textarea");
+      el.value = joinUrl;
+      el.style.position = "fixed";
+      el.style.opacity = "0";
+      document.body.appendChild(el);
+      el.focus();
+      el.select();
+      document.execCommand("copy");
+      document.body.removeChild(el);
+    };
+    doCopy();
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   }
 
   const hasQuizSlides = state.slides.some((s) => s.type === "quiz");
@@ -448,13 +570,20 @@ export function HostPage({ params }: any) {
     <div className="page">
       <nav className="navbar">
         <div className="flex items-center gap-3">
-          <a href="/" className="navbar-brand">⚡ LiveSpark</a>
+          <a href="/racequiz" className="navbar-brand">⚡ LiveSpark</a>
           <span className="navbar-hide-mobile" style={{ fontSize: "0.9rem", color: "var(--color-text-secondary)" }}>{state.title}</span>
         </div>
         <div className="flex gap-3 items-center">
           <span className="text-secondary navbar-hide-mobile" style={{ fontSize: "0.85rem", whiteSpace: "nowrap" }}>
             👥 {audienceCount} connected
           </span>
+          <button
+            className={`btn btn--sm ${raceOn ? "btn--primary" : "btn--ghost"}`}
+            title="Auto-advance through quiz slides with a 2-second pause between questions"
+            onClick={() => setState((s: SessionState) => ({ ...s, raceMode: !s.raceMode, nextSlideAt: null }))}
+          >
+            🏎 {raceOn ? "Race ON" : "Race"}
+          </button>
           <span className="live-dot">Live</span>
           <button className="btn btn--danger btn--sm" onClick={endSession}>End Session</button>
         </div>
@@ -493,6 +622,8 @@ export function HostPage({ params }: any) {
                     quizData={state.quizData?.[slide.id]}
                     audienceCount={audienceCount}
                     setState={setState}
+                    raceMode={raceOn}
+                    raceCountdown={raceCountdown}
                   />
                 )}
                 {slide.type === "qa" && (
@@ -543,7 +674,9 @@ export function HostPage({ params }: any) {
           {/* Right: join info */}
           <div className="flex-col gap-4">
             <div className="card" style={{ textAlign: "center" }}>
-              <p className="text-secondary" style={{ marginBottom: "8px", fontSize: "0.82rem", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 600 }}>Join at livespark.app/join</p>
+              <p className="text-secondary" style={{ marginBottom: "8px", fontSize: "0.82rem", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 600 }}>
+                {typeof window !== "undefined" ? `${window.location.host}/racequiz` : "Join"}
+              </p>
               <div className="session-code">{shortCode || "------"}</div>
               <div className="qr-wrapper" style={{ marginTop: "16px" }}>
                 {joinUrl && (
@@ -558,7 +691,7 @@ export function HostPage({ params }: any) {
               </div>
               <p className="text-muted" style={{ marginTop: "8px", fontSize: "0.78rem" }}>Scan to join</p>
               <button className="btn btn--ghost btn--sm" style={{ marginTop: "12px" }} onClick={copyJoinUrl}>
-                📋 Copy Link
+                {copied ? "✅ Copied!" : "📋 Copy Link"}
               </button>
             </div>
 

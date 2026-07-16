@@ -66,6 +66,7 @@ export interface QASlideData {
 export interface SessionState {
   sessionId: string;
   title: string;
+  brandingImageUrl?: string; // base64 data-URL for quiz/lobby branding
   slides: SlideDefinition[];
   currentSlideIndex: number;
   votes: Record<string, VoteData>; // keyed by slideId
@@ -75,6 +76,8 @@ export interface SessionState {
   quizData: Record<string, QuizSlideData>; // keyed by slideId
   qaData: Record<string, QASlideData>; // keyed by slideId
   leaderboard: LeaderboardEntry[];
+  raceMode?: boolean;       // auto-advance through quiz slides
+  nextSlideAt?: number | null; // epoch-ms when the next auto-advance fires
 }
 
 type IncomingMessage =
@@ -139,11 +142,12 @@ export class SessionDO {
 
     // HTTP: initialize session
     if (url.pathname.endsWith("/init") && request.method === "POST") {
-      const body = (await request.json()) as { title: string; slides: SlideDefinition[] };
+      const body = (await request.json()) as { title: string; slides: SlideDefinition[]; brandingImageUrl?: string };
       const sessionId = url.searchParams.get("sessionId") ?? "unknown";
       this.session = {
         sessionId,
         title: body.title,
+        brandingImageUrl: body.brandingImageUrl,
         slides: body.slides,
         currentSlideIndex: 0,
         votes: {},

@@ -9,6 +9,7 @@ export interface SessionMeta {
   sessionId: string;
   hostSecret: string;
   title: string;
+  brandingImageUrl?: string;
   slides: SlideDefinition[];
   createdAt: number;
   shortCode: string; // 6-char uppercase code for audience join
@@ -31,7 +32,7 @@ function generateCode(): string {
   return Math.random().toString(36).slice(2, 8).toUpperCase();
 }
 
-export function createSession(title: string, slides: SlideDefinition[]): SessionMeta {
+export function createSession(title: string, slides: SlideDefinition[], brandingImageUrl?: string): SessionMeta {
   const sessionId = generateId(16);
   const hostSecret = generateId(32);
   let shortCode = generateCode();
@@ -44,6 +45,7 @@ export function createSession(title: string, slides: SlideDefinition[]): Session
     sessionId,
     hostSecret,
     title,
+    brandingImageUrl,
     slides,
     createdAt: Date.now(),
     shortCode,
