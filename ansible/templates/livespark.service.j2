@@ -1,0 +1,31 @@
+[Unit]
+Description=LiveSpark (RedwoodSDK) — production preview server
+After=network.target
+Wants=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User={{ app_user }}
+Group={{ app_group }}
+WorkingDirectory={{ app_dir }}
+# Serves the production build (pnpm build) via the Cloudflare Vite plugin's
+# preview runner, which runs the *built* worker under workerd without the
+# dev-mode file watcher / HMR machinery that raw `wrangler dev` uses. This is
+# what fixed the flaky WebSocket / Durable Object (useSyncedState) behavior.
+ExecStart={{ pnpm_bin }} run preview --port {{ app_port }} --host 0.0.0.0
+Restart=on-failure
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=livespark
+Environment=NODE_ENV=production
+Environment=HOME={{ app_home }}
+
+# Basic hardening (kept light so pnpm/vite can still write to its caches)
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,287 @@
+---
+# Deploys LiveSpark to a self-hosted VM over SSH.
+#
+# Usage:
+#   cd ansible
+#   ansible-playbook deploy.yml
+#
+# What it does:
+#   1. Frees up disk space (this app's WebSocket/realtime bug on the current
+#      box was caused by the root filesystem being ~94% full, which made the
+#      Durable Object's local SQLite storage fail with SQLITE_FULL and drop
+#      the useSyncedState WebSocket connections).
+#   2. Ensures git, Node.js and pnpm are present.
+#   3. Clones/updates the repo under {{ app_dir }} as a dedicated
+#      unprivileged {{ app_user }} account.
+#   4. Builds the app (`pnpm build`) and serves the production build with
+#      `pnpm preview` (the Cloudflare Vite plugin's preview runner) instead
+#      of raw `wrangler dev`. `wrangler dev` bypasses RedwoodSDK's Vite
+#      pipeline entirely and its dev-mode file watching/HMR is not meant to
+#      be run as a long-lived, restart-always production service.
+#   5. Installs/refreshes a systemd unit and (re)starts the service.
+#   6. Waits for a successful HTTP response before finishing.
+
+- name: Deploy LiveSpark
+  hosts: livespark_hosts
+  become: true
+  vars:
+    app_home: "/home/{{ app_user }}"
+    # This box's root filesystem is a tiny 6.1GB LVM volume, so don't set
+    # this unrealistically high — the goal is just to leave enough headroom
+    # for the Durable Object's SQLite storage (useSyncedState) to keep
+    # writing instead of hitting SQLITE_FULL like it did before.
+    min_free_mb: 300
+
+  tasks:
+    # ------------------------------------------------------------------
+    # 0. `acl` is required for Ansible to hand off temp files cleanly when
+    #    `become_user` switches to the unprivileged app account below.
+    # ------------------------------------------------------------------
+    - name: "Ensure acl package is installed (needed for become_user: {{ app_user }})"
+      ansible.builtin.apt:
+        name: acl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    # ------------------------------------------------------------------
+    # Dedicated service account + app directory. Created early so that
+    # later become_user: {{ app_user }} tasks (including disk cleanup
+    # below) have a valid user/home to switch to on a fresh VM.
+    # ------------------------------------------------------------------
+    - name: Ensure app group exists
+      ansible.builtin.group:
+        name: "{{ app_group }}"
+        state: present
+
+    - name: Ensure app user exists
+      ansible.builtin.user:
+        name: "{{ app_user }}"
+        group: "{{ app_group }}"
+        home: "{{ app_home }}"
+        shell: /usr/sbin/nologin
+        system: true
+        create_home: true
+        state: present
+
+    - name: Ensure app directory exists
+      ansible.builtin.file:
+        path: "{{ app_dir }}"
+        state: directory
+        owner: "{{ app_user }}"
+        group: "{{ app_group }}"
+        mode: "0755"
+
+    # ------------------------------------------------------------------
+    # 1. Disk space: free up room *before* doing anything else, then fail
+    #    loudly if we're still critically low (rather than silently
+    #    hitting SQLITE_FULL again later).
+    # ------------------------------------------------------------------
+    - name: Determine currently running kernel
+      ansible.builtin.command: uname -r
+      changed_when: false
+      register: running_kernel
+
+    - name: List installed kernel-related packages
+      ansible.builtin.command: >-
+        dpkg-query -W -f='${Package}\n'
+        'linux-image-*' 'linux-headers-*' 'linux-modules-*' 'linux-modules-extra-*'
+      changed_when: false
+      failed_when: false
+      register: installed_kernels
+
+    - name: Remove old (non-running) kernel image/header/module packages
+      ansible.builtin.apt:
+        name: "{{ item }}"
+        state: absent
+        purge: true
+      loop: "{{ installed_kernels.stdout_lines | default([]) }}"
+      when:
+        - item is search('-\d')
+        - running_kernel.stdout not in item
+      register: kernel_cleanup
+      failed_when: false
+
+    - name: Autoremove now-unneeded packages
+      ansible.builtin.apt:
+        autoremove: true
+        autoclean: true
+
+    - name: Vacuum systemd journal down to 50M
+      ansible.builtin.command: journalctl --vacuum-size=50M
+      changed_when: false
+
+    # NOTE: deliberately not running `pnpm store prune` here — with the old
+    # dev-mode service still running against the same pnpm store it can
+    # block indefinitely on a store lock. Kernel + apt + journal cleanup
+    # above is enough headroom on their own.
+
+    - name: Check free disk space on /
+      ansible.builtin.shell: df -Pm / | tail -1 | awk '{print $4}'
+      changed_when: false
+      register: free_mb
+
+    - name: Fail fast if disk space is still critically low
+      ansible.builtin.fail:
+        msg: >-
+          Only {{ free_mb.stdout }}MB free on / after cleanup (need at least
+          {{ min_free_mb }}MB). The Durable Object SQLite storage backing
+          useSyncedState will hit SQLITE_FULL again under this condition —
+          free up more space (bigger disk, move node_modules off-root, etc.)
+          before deploying.
+      when: (free_mb.stdout | int) < min_free_mb
+
+    # ------------------------------------------------------------------
+    # 2. Base tooling: git, Node.js, pnpm.
+    # ------------------------------------------------------------------
+    - name: Ensure git is installed
+      ansible.builtin.apt:
+        name: git
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Check whether Node.js is already installed
+      ansible.builtin.shell: command -v node
+      changed_when: false
+      failed_when: false
+      register: node_present
+
+    - name: Install Node.js 22.x (NodeSource) when missing
+      when: node_present.rc != 0
+      block:
+        - name: Download NodeSource setup script
+          ansible.builtin.get_url:
+            url: https://deb.nodesource.com/setup_22.x
+            dest: /tmp/nodesource_setup.sh
+            mode: "0755"
+
+        - name: Run NodeSource setup script
+          ansible.builtin.command: /tmp/nodesource_setup.sh
+          changed_when: true
+
+        - name: Install nodejs package
+          ansible.builtin.apt:
+            name: nodejs
+            state: present
+            update_cache: true
+
+    - name: Check whether pnpm is already installed
+      ansible.builtin.shell: command -v pnpm
+      changed_when: false
+      failed_when: false
+      register: pnpm_present
+
+    - name: Enable corepack and activate pnpm when missing
+      when: pnpm_present.rc != 0
+      block:
+        - name: corepack enable
+          ansible.builtin.command: corepack enable
+          changed_when: true
+
+        - name: corepack prepare pnpm@latest --activate
+          ansible.builtin.command: corepack prepare pnpm@latest --activate
+          changed_when: true
+
+    - name: Locate pnpm binary
+      ansible.builtin.shell: command -v pnpm
+      changed_when: false
+      register: pnpm_bin_result
+
+    - name: Set pnpm_bin fact
+      ansible.builtin.set_fact:
+        pnpm_bin: "{{ pnpm_bin_result.stdout }}"
+
+    # ------------------------------------------------------------------
+    # 4. Fetch/update the code.
+    # ------------------------------------------------------------------
+    - name: Clone or update the LiveSpark repo
+      become: true
+      become_user: "{{ app_user }}"
+      ansible.builtin.git:
+        repo: "{{ repo_url }}"
+        dest: "{{ app_dir }}"
+        version: "{{ repo_version }}"
+        force: true # discard any stray manual edits made directly on the box
+        update: true
+      register: git_result
+
+    - name: Remove untracked leftovers (e.g. old .backup files, status notes)
+      become: true
+      become_user: "{{ app_user }}"
+      # Keep node_modules/dist so repeat deploys don't reinstall/rebuild
+      # from scratch every time; still wipes any other stray manual edits.
+      ansible.builtin.command: git clean -fd -e node_modules -e dist -e .wrangler
+      args:
+        chdir: "{{ app_dir }}"
+      changed_when: true
+
+    # ------------------------------------------------------------------
+    # 5. Install deps and build the production bundle.
+    # ------------------------------------------------------------------
+    - name: pnpm install --frozen-lockfile
+      become: true
+      become_user: "{{ app_user }}"
+      ansible.builtin.command: "{{ pnpm_bin }} install --frozen-lockfile"
+      args:
+        chdir: "{{ app_dir }}"
+      environment:
+        HOME: "{{ app_home }}"
+        # Without this, pnpm detects no TTY and *hangs* indefinitely instead
+        # of failing fast when it wants to confirm recreating node_modules
+        # (ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY). CI=true makes it
+        # proceed non-interactively, as pnpm's own error message suggests.
+        CI: "true"
+      changed_when: true
+
+    - name: pnpm build
+      become: true
+      become_user: "{{ app_user }}"
+      ansible.builtin.command: "{{ pnpm_bin }} build"
+      args:
+        chdir: "{{ app_dir }}"
+      environment:
+        HOME: "{{ app_home }}"
+        CI: "true"
+      changed_when: true
+
+    # ------------------------------------------------------------------
+    # 6. systemd unit -> production preview server.
+    # ------------------------------------------------------------------
+    - name: Install systemd unit
+      ansible.builtin.template:
+        src: templates/livespark.service.j2
+        dest: /etc/systemd/system/livespark.service
+        mode: "0644"
+      register: unit_result
+
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+      when: unit_result.changed
+
+    - name: Enable and (re)start livespark.service
+      ansible.builtin.systemd:
+        name: livespark.service
+        enabled: true
+        state: restarted
+
+    # ------------------------------------------------------------------
+    # 7. Health check.
+    # ------------------------------------------------------------------
+    - name: Wait for the app to answer on {{ app_port }}
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ app_port }}/"
+        status_code: 200
+        return_content: false
+      register: health
+      retries: 15
+      delay: 2
+      until: health.status == 200
+
+    - name: Report deployed commit
+      ansible.builtin.debug:
+        msg: >-
+          LiveSpark deployed at {{ app_dir }} on {{ inventory_hostname }},
+          serving on port {{ app_port }} (health check: HTTP
+          {{ health.status }}).
