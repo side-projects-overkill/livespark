@@ -238,7 +238,7 @@ export function HomePage() {
     return (
       <div className="page">
         <nav className="navbar">
-          <a href="/racequiz" className="navbar-brand" onClick={(e) => { e.preventDefault(); setMode("landing"); }}>⚡ LiveSpark</a>
+          <a href="/" className="navbar-brand" onClick={(e) => { e.preventDefault(); setMode("landing"); }}>⚡ LiveSpark</a>
           <button className="btn btn--ghost btn--sm" onClick={() => setMode("landing")}>← Back</button>
         </nav>
         <div className="container--narrow" style={{ paddingTop: "80px" }}>
@@ -270,7 +270,7 @@ export function HomePage() {
     return (
       <div className="page">
         <nav className="navbar">
-          <a href="/racequiz" className="navbar-brand" onClick={(e) => { e.preventDefault(); setMode("landing"); }}>⚡ LiveSpark</a>
+          <a href="/" className="navbar-brand" onClick={(e) => { e.preventDefault(); setMode("landing"); }}>⚡ LiveSpark</a>
           <div className="flex gap-3 items-center">
             <button className="btn btn--ghost btn--sm" onClick={() => setMode("landing")}>← Back</button>
             <button className="btn btn--primary" onClick={handleCreate} disabled={loading}>
@@ -481,7 +481,7 @@ export function HomePage() {
   return (
     <div className="page">
       <nav className="navbar">
-        <a href="/racequiz" className="navbar-brand">⚡ LiveSpark</a>
+        <a href="/" className="navbar-brand">⚡ LiveSpark</a>
         <span className="badge badge--primary">Beta</span>
       </nav>
       <div className="container hero">
