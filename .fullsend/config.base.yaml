@@ -49,7 +49,7 @@ allowed_remote_resources:
   # Union semantics: merges with the fullsend-ai code defaults, does not
   # replace them. The hybridx prefix allows remote agents/skills sourced
   # from this fleet repo (fetched per-run by consumers).
-  - https://raw.githubusercontent.com/hybridx/
+  - https://raw.githubusercontent.com/hybridx/fullsend-fleet/
 inference:
   gateway:
     url: https://api.enmaas.devshift.net
