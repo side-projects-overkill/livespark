@@ -1,0 +1,61 @@
+# Shared fullsend fleet baseline.
+# Layered under each fleet repo's .fullsend/config.yaml as config.base.yaml
+# by `fullsend repos install -f repos.yaml`. Per-field fallthrough:
+# repo overlay (config.yaml) -> this preset -> compiled-in defaults.
+version: "1"
+tracker:
+    github:
+        allowed_targets:
+            repos:
+                - fullsend-ai/fullsend
+                - fullsend-ai/agents
+runtime: pi
+roles:
+  - triage
+  - coder
+  - review
+  - fix
+  - retro
+  - prioritize
+agents:
+  # Built-in names ONLY: triage, code, review, fix, retro, prioritize.
+  - name: triage
+    model: gateway/rits/zai-org/glm-5-3
+  - name: code
+    model: gateway/rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+  - name: review
+    model: gateway/rits/zai-org/glm-5-3
+    subagents:
+      # pr-review personas default to model: opus in their frontmatter,
+      # which resolves to the unavailable anthropic-vertex provider.
+      # Every persona must be remapped (ADR 104).
+      challenger: gateway/rits/zai-org/glm-5-3
+      correctness: gateway/rits/zai-org/glm-5-3
+      cross-repo-contracts: gateway/rits/zai-org/glm-5-3
+      docs-currency: gateway/rits/zai-org/glm-5-3
+      intent-coherence: gateway/rits/zai-org/glm-5-3
+      risk-assessment: gateway/rits/zai-org/glm-5-3
+      security: gateway/rits/zai-org/glm-5-3
+      security-triage: gateway/rits/zai-org/glm-5-3
+      style-conventions: gateway/rits/zai-org/glm-5-3
+      user-experience: gateway/rits/zai-org/glm-5-3
+  - name: fix
+    model: gateway/rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+  - name: retro
+    model: gateway/rits/zai-org/glm-5-3
+  - name: prioritize
+    model: gateway/rits/zai-org/glm-5-3
+allowed_remote_resources:
+  # Union semantics: merges with the fullsend-ai code defaults, does not
+  # replace them. The hybridx prefix allows remote agents/skills sourced
+  # from this fleet repo (fetched per-run by consumers).
+  - https://raw.githubusercontent.com/hybridx/fullsend-fleet/
+inference:
+  gateway:
+    url: https://api.enmaas.devshift.net
+    auth: api-key
+    models:
+      rits/zai-org/glm-5-3:
+        api: openai-completions
+      rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4:
+        api: openai-completions
