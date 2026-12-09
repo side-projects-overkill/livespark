@@ -675,7 +675,7 @@ export function HostPage({ params }: any) {
           <div className="flex-col gap-4">
             <div className="card" style={{ textAlign: "center" }}>
               <p className="text-secondary" style={{ marginBottom: "8px", fontSize: "0.82rem", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 600 }}>
-                {typeof window !== "undefined" ? `${window.location.host}` : "Join"}
+                {typeof window !== "undefined" ? window.location.host : "Join"}
               </p>
               <div className="session-code">{shortCode || "------"}</div>
               <div className="qr-wrapper" style={{ marginTop: "16px" }}>
