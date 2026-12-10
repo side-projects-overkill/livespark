@@ -10,6 +10,19 @@ tracker:
                 - fullsend-ai/fullsend
                 - fullsend-ai/agents
 runtime: pi
+# Safety net: any agent or persona defaulting to a bare alias (opus,
+# sonnet, haiku - e.g. pr-review persona frontmatter) resolves through
+# the EnMaaS gateway instead of the unavailable anthropic-vertex route.
+models:
+    aliases:
+        opus: gateway/rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+        sonnet: gateway/rits/zai-org/glm-5-3
+        haiku: gateway/rits/zai-org/glm-5-3
+# Live PR/issue feedback: emoji reaction when an agent starts and finishes.
+status_notifications:
+    reaction:
+        start: enabled
+        completion: enabled
 roles:
   - triage
   - coder
@@ -21,10 +34,13 @@ agents:
   # Built-in names ONLY: triage, code, review, fix, retro, prioritize.
   - name: triage
     model: gateway/rits/zai-org/glm-5-3
+    effort: high
   - name: code
     model: gateway/rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+    effort: high
   - name: review
     model: gateway/rits/zai-org/glm-5-3
+    effort: medium
     subagents:
       # pr-review personas default to model: opus in their frontmatter,
       # which resolves to the unavailable anthropic-vertex provider.
@@ -41,9 +57,19 @@ agents:
       user-experience: gateway/rits/zai-org/glm-5-3
   - name: fix
     model: gateway/rits/meta-models/Muse-Spark-Open-816B-A42B-NVFP4
+    effort: medium
   - name: retro
     model: gateway/rits/zai-org/glm-5-3
   - name: prioritize
+    model: gateway/rits/zai-org/glm-5-3
+  # Fleet-owned custom agents (live-sourced from this repo; fetched
+  # per-run, so edits here need no fleet convergence). Both compose on
+  # the official upstream code harness via pinned base: URLs.
+  - name: changelog
+    source: https://raw.githubusercontent.com/hybridx/fullsend-fleet/main/harness/changelog.yaml#sha256=04ceaf152d8ecacbeebed541495169dfef80e98824b2377a3bafc18dea9f1886
+    model: gateway/rits/zai-org/glm-5-3
+  - name: ci-doctor
+    source: https://raw.githubusercontent.com/hybridx/fullsend-fleet/main/harness/ci-doctor.yaml#sha256=f4a310e0e0a1d5797c86f2ad7e1fc61c6f190661ed63104073b3cd1b2d21d171
     model: gateway/rits/zai-org/glm-5-3
 allowed_remote_resources:
   # Union semantics: merges with the fullsend-ai code defaults, does not
