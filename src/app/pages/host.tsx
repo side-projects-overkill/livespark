@@ -570,7 +570,7 @@ export function HostPage({ params }: any) {
     <div className="page">
       <nav className="navbar">
         <div className="flex items-center gap-3">
-          <a href="/racequiz" className="navbar-brand">⚡ LiveSpark</a>
+          <a href="/" className="navbar-brand">⚡ LiveSpark</a>
           <span className="navbar-hide-mobile" style={{ fontSize: "0.9rem", color: "var(--color-text-secondary)" }}>{state.title}</span>
         </div>
         <div className="flex gap-3 items-center">
@@ -675,7 +675,7 @@ export function HostPage({ params }: any) {
           <div className="flex-col gap-4">
             <div className="card" style={{ textAlign: "center" }}>
               <p className="text-secondary" style={{ marginBottom: "8px", fontSize: "0.82rem", textTransform: "uppercase", letterSpacing: "0.08em", fontWeight: 600 }}>
-                {typeof window !== "undefined" ? `${window.location.host}/racequiz` : "Join"}
+                {typeof window !== "undefined" ? window.location.host : "Join"}
               </p>
               <div className="session-code">{shortCode || "------"}</div>
               <div className="qr-wrapper" style={{ marginTop: "16px" }}>

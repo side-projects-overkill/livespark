@@ -217,10 +217,10 @@ export function ResultsPage({ params }: any) {
   return (
     <div className="page">
       <nav className="navbar">
-        <a href="/racequiz" className="navbar-brand">⚡ LiveSpark</a>
+        <a href="/" className="navbar-brand">⚡ LiveSpark</a>
         <div className="flex gap-3 items-center">
           <span className="badge badge--success">Session Complete</span>
-          <a href="/racequiz" className="btn btn--ghost btn--sm">← New Session</a>
+          <a href="/" className="btn btn--ghost btn--sm">← New Session</a>
         </div>
       </nav>
 
